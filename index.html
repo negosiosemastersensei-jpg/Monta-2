@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Psych to Base Game 0.2.0 Chart Converter</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      width: 900px;
+      margin: 2rem auto;
+      padding: 1rem;
+      background-color: #2f2f2f;
+      color: #f0f0f0;
+    }
+    .converter {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      background: #3a3a3a;
+      padding: 1rem;
+      border-radius: 8px;
+      box-shadow: 0 0 10px rgba(0,0,0,0.5);
+    }
+    textarea {
+      width: 100%;
+      height: 200px;
+      font-family: monospace;
+      background: #1e1e1e;
+      color: #ffffff;
+      border: 1px solid #555;
+      border-radius: 4px;
+      padding: 0.5rem;
+    }
+    button, select, input[type="number"], input[type="text"], input[type="file"] {
+      padding: 0.5rem;
+      font-size: 1rem;
+      border-radius: 4px;
+      border: 1px solid #555;
+      background: #1e1e1e;
+      color: #ffffff;
+    }
+    button {
+      cursor: pointer;
+      background: #4a90e2;
+      border: none;
+    }
+    button:hover {
+      background: #357ab7;
+    }
+    .extra-fields {
+      display: none;
+      gap: 0.5rem;
+      flex-direction: column;
+      padding: 1rem;
+      background: #3a3a3a;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+<div class="converter">
+  <h1>Engine to Psych Engine Chart Converter</h1>
+  <select id="chartType" onchange="toggleExtraFields()">
+    <option value="psych">Psych Engine Chart</option>
+    <option value="vslice">V-Slice Engine Chart</option>
+    <option value="codename">Code Name Engine Chart</option>
+  </select>
+  <div class="extra-fields" id="extraFields">
+    <label>BPM: <input type="number" id="bpmInput" value="150"></label>
+    <label>Song Name: <input type="text" id="songInput" value="Converted Song"></label>
+    <!-- SOLO V-SLICE -->
+    <label id="vsliceDiffLabel" style="display:none;">
+      Notes Difficulty:
+      <input type="text" id="vsliceDiffInput" value="normal">
+    </label>
+    <label class="vslice-only">Player 1:
+      <input type="text" id="player1Input" value="bf">
+    </label>
+    <label class="vslice-only">Player 2:
+      <input type="text" id="player2Input" value="dad">
+    </label>
+    <label class="vslice-only">GF Version:
+      <input type="text" id="gfInput" value="gf">
+    </label>
+    <label class="vslice-only">Stage:
+      <input type="text" id="stageInput" value="stage">
+    </label>
+    <label>Arrow Skin:
+      <input type="text" id="arrowSkinInput" value="NOTE_assets">
+    </label>
+    <label>Splash Skin:
+      <input type="text" id="splashSkinInput" value="noteSplashes">
+    </label>
+  </div>
+  <h3>Load Chart File:</h3>
+  <input type="file" id="fileInput" accept=".json">
+  <h3>Input Chart:</h3>
+  <textarea id="input"></textarea>
+  <button onclick="convertChart()">Convert Chart</button>
+  <h3>Output Chart:</h3>
+  <textarea id="output" readonly></textarea>
+  <button onclick="downloadOutput()">Download JSON</button>
+</div>
+<script>
+function toggleExtraFields() {
+  const type = document.getElementById("chartType").value;
+  const extra = document.getElementById("extraFields");
+  const diff = document.getElementById("vsliceDiffLabel");
+  extra.style.display = (type === "vslice" || type === "codename") ? "flex" : "none";
+  // Dificultad solo en V-Slice
+  diff.style.display = (type === "vslice") ? "block" : "none";
+  document.querySelectorAll(".vslice-only").forEach(el => {
+    el.style.display = (type === "vslice") ? "block" : "none";
+  });
+}
+function getExtraMeta() {
+  return {
+    bpm: parseInt(document.getElementById('bpmInput').value),
+    song: document.getElementById('songInput').value,
+    player1: document.getElementById('player1Input').value,
+    player2: document.getElementById('player2Input').value,
+    gfVersion: document.getElementById('gfInput').value,
+    stage: document.getElementById('stageInput').value,
+    arrowSkin: document.getElementById('arrowSkinInput').value,
+    splashSkin: document.getElementById('splashSkinInput').value
+  };
+}
+document.getElementById('fileInput').addEventListener('change', function(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const json = JSON.parse(e.target.result);
+      document.getElementById('input').value = JSON.stringify(json, null, 2);
+    } catch {
+      alert("JSON inválido.");
+    }
+  };
+  reader.readAsText(file);
+});
+function convertCodenameChart(data) {
+  const meta = getExtraMeta();
+  const eventsDict = {};
+  const noteTypes = data.noteTypes || [];
+  const output = {
+    song: {
+      player1: data?.strumLines?.find(s => s.position === "boyfriend")?.characters?.[0] ?? data?.strumLines?.find(s => s.type === 1)?.characters?.[0] ?? "bf",
+      player2: data?.strumLines?.find(s => s.position === "dad")?.characters?.[0] ?? data?.strumLines?.find(s => s.type === 0)?.characters?.[0] ?? "dad",
+      gfVersion: data?.strumLines?.find(s => s.position === "girlfriend")?.characters?.[0] ?? data?.strumLines?.find(s => s.type === 2)?.characters?.[0] ?? "gf",
+      stage: data.stage || "stage",
+      events: [],
+      notes: [],
+      song: meta.song,
+      bpm: meta.bpm,
+      needsVoices: true,
+      validScore: true,
+      speed: data.scrollSpeed,
+      arrowSkin: meta.arrowSkin,
+      splashSkin: meta.splashSkin
+    }
+  };
+  // EVENTOS
+  const bpmEvents = (data.events || []).filter(ev => ev.name === "BPM Change" && ev.params).map(ev => ({time: ev.time, bpm: ev.params[0]})).sort((a,b)=>a.time-b.time);
+  const camEvents = (data.events || []).filter(ev => (ev.name === "Camera Movement" || ev.name === "Camera Movent Tween") && ev.params).map(ev => ({time: ev.time, cam: ev.params[0]})).sort((a,b)=>a.time-b.time);
+  // NOTAS
+  const allNotes = [];
+  for (const line of data.strumLines || []) {
+    for (const note of line.notes || []) {
+      allNotes.push({time: note.time,id: note.id,sLen: note.sLen || 0,type: note.type || 0,position: line.position});
+    }
+  }
+  allNotes.sort((a,b)=>a.time-b.time);
+  const lastTime = allNotes.length ? allNotes[allNotes.length-1].time : 0;
+  // VARIABLES DE SECCIÓNES
+  let currentTime = 0;
+  let currentBPM = meta.bpm;
+  let sectionLen = (60000/currentBPM)*4;
+  let noteIndex = 0;
+  let bpmIndex = 0;
+  let camIndex = 0;
+  let currentCamera = false;
+  let gfSection = false;
+  let changeBPM = false;
+  const sections = [];
+  // GENERAR SECCIONES
+  while (currentTime <= lastTime) {
+    while (bpmIndex < bpmEvents.length && bpmEvents[bpmIndex].time <= currentTime + 1) {
+      currentBPM = bpmEvents[bpmIndex].bpm;
+      sectionLen = (60000/currentBPM)*4;
+      changeBPM = true;
+      bpmIndex++;
+    }
+    // CAMERA CONTROL
+    while (camIndex < camEvents.length && camEvents[camIndex].time <= currentTime + 1) {
+      const cam = camEvents[camIndex].cam;
+      if (cam == 1)
+      currentCamera = true;
+      else
+      currentCamera = false;
+      // gfSection
+      if (cam == 2 || cam == 3)
+      gfSection = true;
+      else 
+      gfSection = false;
+      camIndex++;
+    }
+    const currentSection = [];
+    while (noteIndex < allNotes.length && allNotes[noteIndex].time < currentTime - 1 + sectionLen) {
+      const note = allNotes[noteIndex];
+      let noteId = note.id;
+      const isPlayer = note.position === "boyfriend";
+      const isOpponent = note.position === "dad" || note.position === "girlfriend";
+      if (currentCamera === true && isOpponent) {noteId += 4;}
+      else if (currentCamera === false && isPlayer) {noteId += 4;}
+      const note_psych = [note.time, noteId, note.sLen];
+      // PRIORIDAD GF
+      if (note.position === "girlfriend" && note.type === 0) {note_psych.push("GF Sing");}
+      currentSection.push(note_psych);
+      noteIndex++;
+    }
+    sections.push({
+      typeOfSection: 0,
+      sectionBeats: 4,
+      altAnim: false,
+      gfSection: gfSection,
+      sectionNotes: currentSection,
+      mustHitSection: currentCamera,
+      changeBPM: changeBPM,
+      bpm: currentBPM
+    });
+    currentTime += sectionLen;
+  }
+  output.song.notes = sections;
+  // CONVERTIR EVENTOS
+  for (const ev of data.events || []) {
+    const t = ev.time || 0;
+    const name = ev.name || "";
+    const params = ev.params || [];
+    const str = params.map(p=>String(p));
+    if (!eventsDict[t]) eventsDict[t] = [];
+    eventsDict[t].push([name, str[0] || "", str.slice(1).join(",")]);
+  }
+  output.song.events = Object.entries(eventsDict).map(([time,evs]) => [Number(time),evs]).sort((a,b)=>a[0]-b[0]);
+  return output;
+}
+function convertVSliceChart(data) {
+  const meta = getExtraMeta();
+  const diff = document.getElementById("vsliceDiffInput").value.toLowerCase();
+  const eventsDict = {};
+  const speedData = data.scrollSpeed || {};
+  const output = {
+    song: {
+      player1: meta.player1,
+      player2: meta.player2,
+      gfVersion: meta.gfVersion,
+      stage: meta.stage,
+      events: [],
+      notes: [],
+      song: meta.song,
+      needsVoices: true,
+      validScore: true,
+      bpm: meta.bpm,
+      speed: speedData[diff] || speedData.default || 1,
+      arrowSkin: meta.arrowSkin,
+      splashSkin: meta.splashSkin
+    }
+  };
+  const diffNotes = (data.notes || {})[diff] || [];
+  if (!diffNotes.length) {
+    alert(`No hay notas para la dificultad: '${diff}'`);
+  }
+  // CÁMARA EVENT
+  const camEvents = (data.events || []).filter(ev => ev.e === "FocusCamera").map(ev => ({time: ev.t || 0,char: ev.v?.char}))
+    .sort((a, b) => a.time - b.time);
+  let camIndex = 0;
+  let curCam = false; // false = opponent | true = player, ok?
+  // CONVERTIR NOTAS
+  const allNotes = diffNotes.map(n => {
+    const note = [n.t, n.d, n.l || 0];
+    if (n.k !== undefined && n.k !== null && n.k !== "") {
+      note.push(n.k);
+    }
+    return note;
+  });
+  allNotes.sort((a, b) => a[0] - b[0]);
+  const lastTime = allNotes.length
+    ? allNotes[allNotes.length - 1][0]
+    : 0;
+  let currentTime = 0;
+  const sectionLen = (60000 / meta.bpm) * 4;
+  let noteIndex = 0;
+  const sections = [];
+  // GENERAR SECCIONES
+  while (currentTime <= lastTime) {
+    // Actualizar cámara según eventos
+    while (camIndex < camEvents.length && camEvents[camIndex].time <= currentTime + 1) {
+      const char = camEvents[camIndex].char;
+      if (char === 1)
+      curCam = false;
+      else if (char === 0)
+      curCam = true;
+      camIndex++;
+    }
+    const sectionNotes = [];
+    while (noteIndex < allNotes.length && allNotes[noteIndex][0] < currentTime - 1 + sectionLen) {
+      let [noteTime, noteId, noteLen, ...extra] = allNotes[noteIndex];
+      // INVERTIR NOTAS SI CÁMARA ES OPONENTE
+      if (curCam === false) {
+        if (noteId >= 0 && noteId <= 3) 
+        noteId += 4;
+        else if (noteId >= 4 && noteId <= 7)
+        noteId -= 4;
+      }
+      sectionNotes.push([noteTime, noteId, noteLen, ...extra]);
+      noteIndex++;
+    }
+    sections.push({
+      typeOfSection: 0,
+      sectionBeats: 4,
+      altAnim: false,
+      gfSection: false,
+      sectionNotes: sectionNotes,
+      mustHitSection: curCam,
+      changeBPM: false,
+      bpm: meta.bpm
+    });
+    currentTime += sectionLen;
+  }
+  output.song.notes = sections;
+  // ORDENAR EVENTOS
+  function getOrderedEventValues(name, v = {}) {
+    switch (name) {
+      case "FocusCamera":
+        return [
+          v.char,
+          v.x,
+          v.y,
+          v.duration,
+          v.ease
+        ];
+      case "ZoomCamera":
+        return [
+          v.zoom,
+          v.duration,
+          v.ease,
+          v.mode
+        ];
+      case "SetCameraBop":
+        return [
+          v.rate,
+          v.offset,
+          v.intensity
+        ];
+      case "PlayAnimation":
+        return [
+          v.target,
+          v.anim,
+          v.forcee
+        ];
+      case "ScrollSpeed":
+        return [
+          v.strumline,
+          v.scroll,
+          v.duration,
+          v.ease,
+          v.absolute
+        ];
+      case "SwitchIdleAnim":
+        return [
+          v.suffix
+        ];
+      default:
+        return Object.values(v).map(x => String(x));
+    }
+  }
+  for (const ev of data.events || []) {
+    const t = ev.t || 0;
+    const name = ev.e || "";
+    const orderedValues = getOrderedEventValues(name, ev.v);
+    const v1 = orderedValues[0] ?? "";
+    const v2 = orderedValues.slice(1).join(",");
+    if (!eventsDict[t]) eventsDict[t] = [];
+    eventsDict[t].push([name, String(v1), String(v2)]);
+  }
+  output.song.events = Object.entries(eventsDict).map(([time,evs])=>[Number(time),evs]).sort((a,b)=>a[0]-b[0]);
+  return output;
+}
+function convertPsychChart(data) {
+  const baseBpm = data.song.bpm;
+  let currentBpm = baseBpm;
+  const originalSections = data.song.notes ?? [];
+  let allNotes = [];
+  originalSections.forEach(sec => {
+    (sec.sectionNotes ?? []).forEach(n => allNotes.push(n));
+  });
+  const lastNoteTime = allNotes.length > 0 ? Math.max(...allNotes.map(n => n[0])): 0;
+  function sectionDuration(bpm, beats = 4) {return (60000 / bpm) * beats;}
+  let sections = [];
+  let sectionIndex = 0;
+  let cur_time = 0;
+  while (cur_time <= lastNoteTime) {
+    const original = originalSections[sectionIndex] ?? {};
+    if (original.changeBPM)
+      currentBpm = original.bpm;
+    const beats = original.sectionBeats ?? 4;
+    const duration = sectionDuration(currentBpm, beats);
+    const startTime = cur_time;
+    const endTime = cur_time + duration;
+    const sectionNotes = allNotes.filter(n => n[0] >= startTime-1 && n[0] < endTime-1).sort((a, b) => a[0] - b[0]);
+    sections.push({
+      typeOfSection: original.typeOfSection ?? 0,
+      sectionBeats: beats,
+      altAnim: original.altAnim ?? false,
+      gfSection: original.gfSection ?? false,
+      sectionNotes: sectionNotes,
+      mustHitSection: original.mustHitSection ?? (sectionIndex % 2 === 0),
+      changeBPM: !!original.changeBPM,
+      bpm: currentBpm
+    });
+    cur_time += duration;
+    sectionIndex++;
+  }
+  return {
+    song: {
+      player1: data.song.player1,
+      player2: data.song.player2,
+      gfVersion: data.song.gfVersion,
+      stage: data.song.stage,
+      song: data.song.song,
+      needsVoices: data.song.needsVoices,
+      validScore: data.song.validScore,
+      bpm: baseBpm,
+      speed: data.song.speed,
+      arrowSkin: data.song.arrowSkin || "NOTE_assets",
+      splashSkin: data.song.splashSkin || "noteSplashes",
+      notes: sections
+    }
+  };
+}
+function convertChart() {
+  const raw = document.getElementById("input").value.trim();
+  const type = document.getElementById("chartType").value;
+  try {
+    const json = JSON.parse(raw);
+    let out;
+    if (type === "psych")
+    out = convertPsychChart(json);
+    else if (type === "vslice")
+    out = convertVSliceChart(json);
+    else if (type === "codename")
+    out = convertCodenameChart(json);
+    document.getElementById("output").value = JSON.stringify(out, null, 2);
+  } catch(e) {
+    alert("Error al convertir: " + e);
+  }
+}
+function downloadOutput() {
+  const text = document.getElementById("output").value;
+  if (!text.trim()) return alert("No hay salida para descargar.");
+  const blob = new Blob([text], {type: "application/json"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "converted_chart.json";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+</script>
+</body>
+</html>
